@@ -121,17 +121,85 @@
       margin-top: 14px;
     }
 
+    .recastBox {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px;
+      background: #f9fcf9;
+    }
+
+    .drawer {
+      margin-top: 14px;
+    }
+
+    .drawerSummary {
+      list-style: none;
+      cursor: pointer;
+      border: 1px solid #b8cdbb;
+      background: #f2f8f3;
+      color: #23452c;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-weight: 700;
+      user-select: none;
+    }
+
+    .drawerSummary::-webkit-details-marker {
+      display: none;
+    }
+
+    .drawerSummary::after {
+      content: "Open";
+      float: right;
+      font-weight: 600;
+      color: #406849;
+    }
+
+    .drawer[open] .drawerSummary::after {
+      content: "Close";
+    }
+
+    .recastRow {
+      display: grid;
+      grid-template-columns: 1fr auto auto;
+      gap: 10px;
+      align-items: end;
+    }
+
+    .btn {
+      border: 1px solid #2a7e4a;
+      background: #2f8f53;
+      color: #ffffff;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+
+    .btn:hover {
+      background: #267646;
+    }
+
+    .btn.secondary {
+      border-color: #aebfae;
+      background: #edf4ee;
+      color: #27402a;
+    }
+
+    .btn.secondary:hover {
+      background: #dfece1;
+    }
+
+    .hint {
+      margin: 6px 0 0;
+      font-size: 0.83rem;
+      color: var(--muted);
+    }
+
     .sliderWrap input[type="range"] {
       width: 100%;
       accent-color: var(--accent);
-    }
-
-    .sliderLabels {
-      display: flex;
-      justify-content: space-between;
-      color: var(--muted);
-      font-size: 0.82rem;
-      margin-top: 4px;
     }
 
     .lights {
@@ -225,6 +293,10 @@
       .grid {
         grid-template-columns: 1fr;
       }
+
+      .recastRow {
+        grid-template-columns: 1fr;
+      }
     }
   </style>
 </head>
@@ -271,12 +343,27 @@
 
       <div class="sliderWrap">
         <input id="sensitivity" type="range" min="-3" max="3" step="0.1" value="0" />
-        <div class="sliderLabels">
-          <span>Lean Payoff</span>
-          <span>Neutral</span>
-          <span>Lean Invest</span>
-        </div>
       </div>
+
+      <details class="drawer">
+        <summary class="drawerSummary">Recast Calculator</summary>
+        <div class="recastBox">
+          <div class="recastRow">
+            <div>
+              <label for="lumpSum">Lump Sum Down Payment ($)</label>
+              <input id="lumpSum" type="number" min="0" step="1000" value="25000" />
+            </div>
+            <button id="applyRecast" class="btn" type="button">Apply Recast</button>
+            <button id="clearRecast" class="btn secondary" type="button">Clear</button>
+          </div>
+          <p class="hint" id="recastStatus">Recast not applied.</p>
+          <div class="stats">
+            <div class="stat"><span>Recast Monthly Payment</span><span id="recastPayment">Not applied</span></div>
+            <div class="stat"><span>Monthly Payment Change</span><span id="paymentChange">Not applied</span></div>
+            <div class="stat"><span>Interest Change with Recast</span><span id="interestChange">Not applied</span></div>
+          </div>
+        </div>
+      </details>
     </section>
 
     <section class="panel">
@@ -321,10 +408,12 @@
       "taxRate",
       "marketReturn",
       "marketToggle",
-      "sensitivity"
+      "sensitivity",
+      "lumpSum"
     ];
 
     const el = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
+    let recastApplied = false;
 
     function money(num) {
       return new Intl.NumberFormat("en-US", {
@@ -360,6 +449,13 @@
       return { months, interest, negativeAmortization: false };
     }
 
+    function calcPayment(balance, annualRate, totalMonths) {
+      if (totalMonths <= 0) return 0;
+      const monthlyRate = annualRate / 12;
+      if (monthlyRate === 0) return balance / totalMonths;
+      return (balance * monthlyRate) / (1 - Math.pow(1 + monthlyRate, -totalMonths));
+    }
+
     function updateDecision(light) {
       document.getElementById("noLight").classList.remove("active");
       document.getElementById("maybeLight").classList.remove("active");
@@ -376,6 +472,7 @@
       const marketReturn = Math.max(0, Number(el.marketReturn.value) || 0) / 100;
       const useMarket = el.marketToggle.checked;
       const sensitivity = Number(el.sensitivity.value) || 0;
+      const lumpSum = Math.max(0, Number(el.lumpSum.value) || 0);
       const totalMonths = yearsLeft * 12;
 
       document.getElementById("sensitivityLabel").textContent = `Sensitivity: ${sensitivity.toFixed(1)}%`;
@@ -424,9 +521,42 @@
       document.getElementById("effectiveRate").textContent = pct(effectiveMortgageReturn * 100);
       document.getElementById("marketEdge").textContent = pct(marketEdge * 100);
       document.getElementById("monthsLeft").textContent = `${amort.months} months`;
+
+      const recastStatus = document.getElementById("recastStatus");
+      if (!recastApplied) {
+        recastStatus.textContent = "Recast not applied.";
+        document.getElementById("recastPayment").textContent = "Not applied";
+        document.getElementById("paymentChange").textContent = "Not applied";
+        document.getElementById("interestChange").textContent = "Not applied";
+        return;
+      }
+
+      const effectiveLumpSum = Math.min(lumpSum, balance);
+      const recastBalance = Math.max(0, balance - effectiveLumpSum);
+      const recastMonthlyPayment = calcPayment(recastBalance, rate, totalMonths);
+      const recastAmort = calcAmortization(recastBalance, rate, recastMonthlyPayment, totalMonths);
+      const monthlyChange = payment - recastMonthlyPayment;
+      const interestChange = amort.interest - recastAmort.interest;
+
+      recastStatus.textContent = `Recast applied using ${money(effectiveLumpSum)} lump sum.`;
+      document.getElementById("recastPayment").textContent = money(recastMonthlyPayment);
+      document.getElementById("paymentChange").textContent = Number.isFinite(monthlyChange)
+        ? `${monthlyChange >= 0 ? "-" : "+"}${money(Math.abs(monthlyChange))}/mo`
+        : "N/A";
+      document.getElementById("interestChange").textContent = Number.isFinite(interestChange)
+        ? `${interestChange >= 0 ? "-" : "+"}${money(Math.abs(interestChange))}`
+        : "N/A";
     }
 
     ids.forEach((id) => el[id].addEventListener("input", run));
+    document.getElementById("applyRecast").addEventListener("click", () => {
+      recastApplied = true;
+      run();
+    });
+    document.getElementById("clearRecast").addEventListener("click", () => {
+      recastApplied = false;
+      run();
+    });
     run();
   </script>
 </body>
